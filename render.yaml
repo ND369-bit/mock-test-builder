@@ -1,0 +1,22 @@
+# Tells Render how to run the site. No secrets here: "sync: false" makes Render ask for the value.
+services:
+  - type: web
+    name: mock-test-builder
+    runtime: python
+    plan: free
+    region: singapore # pick the Neon database region closest to this one
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:create_app_from_env --factory --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.13.17
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: CONTACT_EMAIL # shown publicly on the privacy page
+        sync: false

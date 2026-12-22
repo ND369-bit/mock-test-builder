@@ -1,0 +1,3 @@
+-r requirements.txt
+# A small Postgres for trying the site and running tests on your own PC
+pixeltable-pgserver==0.7.2
