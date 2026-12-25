@@ -4,7 +4,7 @@ import os
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 import httpx2
@@ -55,6 +55,7 @@ def text(min_length: int, max_length: int):
 
 
 Id = Annotated[int, Field(ge=1, le=BIGINT_MAX)]
+PassPercent = Annotated[int, Field(ge=1, le=100)]
 
 
 class TestRequest(BaseModel):
@@ -65,6 +66,12 @@ class TestRequest(BaseModel):
     exam_format: text(0, 1000) = ""
     question_count: int = Field(ge=5, le=60)
     duration_minutes: int = Field(ge=5, le=300)
+    difficulty: Literal[tuple(prompts.LEVELS)] = prompts.DEFAULT_LEVEL
+    pass_percent: PassPercent = 70
+
+
+class PassMarkRequest(BaseModel):
+    pass_percent: PassPercent
 
 
 class ReplyRequest(BaseModel):
@@ -172,7 +179,9 @@ def create_app(settings: Settings) -> FastAPI:
 
     @app.get("/api/site")
     def site():
-        return {"local_sign_in": settings.local_sign_in, "contact": settings.contact_email}
+        levels = [{"id": key} | {k: v for k, v in level.items() if k != "rule"} for key, level in prompts.LEVELS.items()]
+        return {"local_sign_in": settings.local_sign_in, "contact": settings.contact_email,
+                "levels": levels, "default_level": prompts.DEFAULT_LEVEL}
 
     @app.get("/api/me")
     def me(user: User):
@@ -194,14 +203,20 @@ def create_app(settings: Settings) -> FastAPI:
         if body.url and urlsplit(body.url).scheme not in ("http", "https"):
             raise HTTPException(422, "The course link should start with https://")
         if len(body.outline) < 20 and not body.url:
-            raise HTTPException(422, "Add the course link or its section headings, so Claude knows what to cover.")
-        course = body.model_dump(include={"title", "certification", "url", "outline"})
-        return {"id": db.create_test(user, course, body.exam_format, body.question_count, body.duration_minutes)}
+            raise HTTPException(422, "Add the course link or a few section headings, so Claude knows what to cover.")
+        course = body.model_dump(include={"title", "certification", "url", "outline", "pass_percent"})
+        return {"id": db.create_test(user, course, body.exam_format, body.question_count,
+                                     body.duration_minutes, body.difficulty)}
 
     @app.get("/api/tests/{test_id}")
     def test(user: User, test_id: Id):
         row = found(db.get_test(user, test_id))
         return {k: v for k, v in row.items() if k not in ("outline", "url", "exam_format")}
+
+    @app.put("/api/tests/{test_id}/pass-mark")
+    def set_pass_mark(user: User, test_id: Id, body: PassMarkRequest):
+        found(db.set_pass_percent(user, test_id, body.pass_percent))
+        return {}
 
     @app.delete("/api/tests/{test_id}")
     def delete_test(user: User, test_id: Id):
@@ -230,7 +245,8 @@ def create_app(settings: Settings) -> FastAPI:
         content = body.reply.replace("\x00", "")
         try:
             if row["status"] == "writing":
-                questions, topics, guide_url, note = prompts.read_write_reply(content, row["question_count"], bool(row["outline"]))
+                questions, topics, guide_url, note = prompts.read_write_reply(
+                    content, row["question_count"], bool(row["outline"]), row["difficulty"])
                 db.save_drafts(user, test_id, [q.model_dump() for q in questions], topics, guide_url, note)
             else:
                 passed, note = prompts.read_check_reply(content, drafts(user, test_id))

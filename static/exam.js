@@ -145,9 +145,48 @@ function scoreBar(domain) {
   return h("div", { class: "bar" }, fill);
 }
 
+// The score with a line where the pass mark is.
+function passBar(correct, total, passPercent) {
+  const fill = h("div");
+  fill.style.width = percent(correct, total);
+  const line = h("span", { class: "line" });
+  const caption = h("span", { class: "caption" }, `Pass mark ${passPercent}%`);
+  line.style.left = `${passPercent}%`;
+  caption.style.left = `clamp(3.6rem, ${passPercent}%, calc(100% - 3.6rem))`; // keeps the words inside the box
+  return h("div", { class: "mark" }, h("div", { class: passed(correct, total, passPercent) ? "bar" : "bar missed" }, fill), line, caption);
+}
+
+function tickIcon() {
+  const make = (tag, attributes) => {
+    const element = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    Object.entries(attributes).forEach(([name, value]) => element.setAttribute(name, value));
+    return element;
+  };
+  const svg = make("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" });
+  svg.append(make("path", { d: "M4 13l5 5L20 6", pathLength: 1 })); // pathLength 1 lets CSS draw it
+  return svg;
+}
+
+// Counts up to the score. The final number is set first and last, so it's right even if the animation can't run.
+function countUp(element, target) {
+  element.textContent = `${target}%`;
+  if (document.hidden || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const start = performance.now();
+  const step = (now) => {
+    const done = Math.min(1, (now - start) / 900);
+    element.textContent = `${Math.round(target * (1 - (1 - done) ** 3))}%`;
+    if (done < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+  setTimeout(() => { element.textContent = `${target}%`; }, 1000);
+}
+
 function resultScreen(attempt) {
-  const { questions, domains } = attempt;
+  const { questions, domains, pass_percent: passPercent } = attempt;
   const correct = questions.filter((q) => q.is_correct).length;
+  const pass = passed(correct, questions.length, passPercent);
+  const needed = neededToPass(questions.length, passPercent);
+  const score = h("p", { class: "score" });
   const reviews = questions.map((q, n) => h("article", { class: "review" },
     h("p", { class: "muted" }, `Question ${n + 1}, ${q.domain}: ${q.is_correct ? "correct" : q.selected.length ? "wrong" : "not answered"}`),
     h("p", { class: "stem" }, q.stem),
@@ -163,8 +202,13 @@ function resultScreen(attempt) {
   show("Results",
     h("a", { class: "back", href: `#/test/${attempt.test_id}` }, "← Back to test"),
     h("h1", {}, attempt.certification),
-    h("p", { class: "score" }, percent(correct, questions.length)),
-    h("p", { class: "muted" }, `${correct} of ${questions.length} correct`),
+    h("section", { class: "outcome", "data-theme": "dark", "aria-label": "Your result" },
+      score,
+      h("p", { class: "verdict" }, pass && tickIcon(), pass ? "Passed" : "Not passed yet"),
+      passBar(correct, questions.length, passPercent),
+      h("p", {}, `${correct} of ${questions.length} correct. `, pass
+        ? `You needed ${needed}.`
+        : `You need ${needed}, so ${plural(needed - correct, "more correct answer")} to pass.`)),
     h("h2", {}, "Score by exam domain, weakest first"),
     domains.map((d) => h("div", { class: "domain" },
       h("div", {}, h("span", {}, d.domain), h("span", {}, `${d.correct} of ${d.total}`)),
@@ -172,6 +216,7 @@ function resultScreen(attempt) {
     h("h2", {}, "Answers"),
     correct < questions.length && h("label", { class: "filter" }, h("input", { type: "checkbox", onchange: onlyMissed }), "Only show questions I missed"),
     reviews);
+  countUp(score, parseInt(percent(correct, questions.length)));
   scrollTo(0, 0);
   page.focus({ preventScroll: true });
 }

@@ -19,6 +19,7 @@ from joserfc import jwt
 from joserfc.jwk import RSAKey
 
 from app import db as db_module
+from app import prompts
 from app.main import Settings, create_app
 
 COURSE = {"title": "GCP course", "certification": "Associate Cloud Engineer", "outline": "Storage\nIAM\nBigQuery basics",
@@ -103,7 +104,8 @@ class SiteTest(unittest.TestCase):
         self.assertEqual(stranger.get("/api/tests").json(), [])
         for test_id in (ready, writing, checking):
             for method, path, body in (("GET", "", None), ("DELETE", "", None), ("GET", "/prompt", None), ("POST", "/reply", {"reply": "{}"}),
-                                       ("POST", "/skip-check", None), ("POST", "/attempts", None)):
+                                       ("POST", "/skip-check", None), ("POST", "/attempts", None),
+                                       ("PUT", "/pass-mark", {"pass_percent": 1})):
                 self.assertEqual(stranger.request(method, f"/api/tests/{test_id}{path}", json=body).status_code, 404, (method, path))
         self.assertEqual(stranger.get(f"/api/attempts/{attempt}").status_code, 404)
         self.assertEqual(stranger.post(f"/api/attempts/{attempt}/submit", json={"answers": {}}).status_code, 404)
@@ -124,6 +126,7 @@ class SiteTest(unittest.TestCase):
         db.save_drafts(stranger, test_id, [], "", "", "")
         self.assertEqual(db.get_questions(stranger, test_id), [])
         self.assertFalse(db.delete_test(stranger, test_id))
+        self.assertFalse(db.set_pass_percent(stranger, test_id, 1))
         self.assertEqual((owner.get(f"/api/tests/{test_id}").json()["status"]), "checking")
 
     def test_altered_cookie_is_refused(self):
@@ -183,6 +186,43 @@ class SiteTest(unittest.TestCase):
         self.assertEqual(client.post(f"/api/tests/{test_id}/skip-check").status_code, 200)
         self.assertIn("skipped", client.get(f"/api/tests/{test_id}").json()["note"])
 
+    def test_difficulty_sets_the_scenario_mix(self):
+        client = self.person("a")
+        self.assertEqual(client.post("/api/tests", json=COURSE | {"difficulty": "impossible"}).status_code, 422)
+        for level, scenarios in {"easy": 1, "medium": 3, "hard": 7, "advanced": 11, "professional": 17}.items():
+            test_id = self.create(client, title=level, difficulty=level, question_count=20)
+            prompt = client.get(f"/api/tests/{test_id}/prompt").json()["prompt"]
+            self.assertIn(f"exactly {scenarios} of the 20 questions are scenario questions, and the other {20 - scenarios} are direct", prompt)
+            self.assertIn(f"Difficulty: {level.capitalize()}.", prompt)
+            share, info = 100 * scenarios / 20, prompts.LEVELS[level]
+            self.assertTrue(info["low"] <= share <= info["high"], level)
+        self.assertEqual(client.get(f"/api/tests/{self.create(client)}").json()["difficulty"], "medium")
+        site = client.get("/api/site").json()
+        self.assertEqual([level["label"] for level in site["levels"]], ["Easy", "Medium", "Hard", "Advanced", "Professional"])
+
+    def test_wrong_scenario_mix_is_reported(self):
+        client = self.person("a")
+        questions = [{"domain": "A", "stem": f"stem {i}", "scenario": True, "options": ["right", "x", "y", "z"], "correct": [0],
+                      "explanation": "e"} for i in range(5)]
+        for level, reported in {"easy": True, "professional": False}.items():
+            test_id = self.create(client, title=level, difficulty=level)
+            self.assertEqual(self.write(client, test_id, questions=questions).status_code, 200)
+            self.assertEqual("Claude wrote 5" in client.get(f"/api/tests/{test_id}").json()["note"], reported, level)
+
+    def test_pass_mark_belongs_to_the_course(self):
+        client = self.person("a")
+        first, second = self.create(client), self.create(client, pass_percent=80)
+        other = self.create(client, title="Another course")
+        mark = lambda test_id: client.get(f"/api/tests/{test_id}").json()["pass_percent"]
+        self.assertEqual([mark(first), mark(second), mark(other)], [80, 80, 70])
+        self.assertEqual(client.put(f"/api/tests/{first}/pass-mark", json={"pass_percent": 65}).status_code, 200)
+        self.assertEqual([mark(first), mark(second), mark(other)], [65, 65, 70])
+        for wrong in (0, 101, "high", None):
+            self.assertEqual(client.put(f"/api/tests/{first}/pass-mark", json={"pass_percent": wrong}).status_code, 422)
+        ready = self.ready_test(client)
+        attempt = client.post(f"/api/tests/{ready}/attempts").json()["id"]
+        self.assertEqual(client.get(f"/api/attempts/{attempt}").json()["pass_percent"], 70)
+
     def test_unusable_replies_change_nothing(self):
         client = self.person("a")
         test_id = self.create(client)
@@ -212,6 +252,23 @@ class SiteTest(unittest.TestCase):
         response = self.person().get("/api/site")
         self.assertIn("frame-ancestors 'none'", response.headers["content-security-policy"])
         self.assertEqual(self.person().get("/api/site", headers={"host": "evil.example"}).status_code, 400)
+
+
+class UpgradeTest(unittest.TestCase):
+    def test_data_from_before_levels_and_pass_marks_keeps_working(self):
+        db = db_module.Database(url)
+        user = db.sign_in("upgrade", "u@example.com", "u")
+        course = {"title": "old", "certification": "old", "url": "", "outline": "topics", "pass_percent": 90}
+        test_id = db.create_test(user, course, "", 5, 30, "hard")
+        db.close()
+        with psycopg.connect(url) as con:  # back to how the tables looked before
+            con.execute("ALTER TABLE courses DROP COLUMN pass_percent; ALTER TABLE tests DROP COLUMN difficulty")
+        for _ in range(2):  # the second start must not change anything either
+            db = db_module.Database(url)
+            test = db.get_test(user, test_id)
+            self.assertEqual((test["outline"], test["pass_percent"], test["difficulty"]), ("topics", 70, None))
+            self.assertIn("Difficulty: Medium.", prompts.write_prompt(test))
+            db.close()
 
 
 class GoogleSignInTest(unittest.TestCase):

@@ -8,14 +8,20 @@
   <title>Mock Test Builder</title>
   <link rel="icon" href="img/icon.svg">
   <link rel="stylesheet" href="style.css">
+  <script src="theme.js"></script>
 </head>
 <body>
-  <header class="site-bar">
-    <a class="brand" href="#/"><img src="img/icon.svg" alt="" width="28" height="28">Mock Test Builder</a>
-    <a id="account-link" href="#/account" hidden>Account</a>
+  <header class="site-bar" data-theme="dark">
+    <div>
+      <a class="brand" href="#/"><img src="img/icon.svg" alt="" width="28" height="28">Mock Test Builder</a>
+      <a id="account-link" href="#/account" hidden>Account</a>
+      <button id="theme-button" type="button" aria-label="Switch between light and dark">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm0 2v14a7 7 0 0 1 0-14Z"/></svg>
+      </button>
+    </div>
   </header>
   <main id="page" tabindex="-1"></main>
-  <footer class="site-foot"><a href="privacy.html">Privacy</a></footer>
+  <footer class="site-foot"><div><a href="privacy.html">Privacy</a></div></footer>
   <script src="exam.js"></script>
   <script src="app.js"></script>
 </body>

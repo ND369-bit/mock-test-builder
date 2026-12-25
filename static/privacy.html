@@ -7,10 +7,16 @@
   <title>Privacy – Mock Test Builder</title>
   <link rel="icon" href="img/icon.svg">
   <link rel="stylesheet" href="style.css">
+  <script src="theme.js"></script>
 </head>
 <body>
-  <header class="site-bar">
-    <a class="brand" href="./"><img src="img/icon.svg" alt="" width="28" height="28">Mock Test Builder</a>
+  <header class="site-bar" data-theme="dark">
+    <div>
+      <a class="brand" href="./"><img src="img/icon.svg" alt="" width="28" height="28">Mock Test Builder</a>
+      <button id="theme-button" type="button" aria-label="Switch between light and dark">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm0 2v14a7 7 0 0 1 0-14Z"/></svg>
+      </button>
+    </div>
   </header>
   <main>
     <h1>Privacy</h1>
@@ -26,7 +32,7 @@
     <h2>Claude</h2>
     <p>You copy prompts into your own Claude account yourself. The site has no access to that account. What you send there is covered by Anthropic's privacy policy.</p>
     <h2>Cookies and browser storage</h2>
-    <p>One cookie keeps you signed in for up to 30 days. Your answers to an unfinished test, and your place in the steps, are saved in your browser until you finish.</p>
+    <p>One cookie keeps you signed in for up to 30 days. Your answers to an unfinished test, and your place in the steps, are saved in your browser until you finish. If you switch between light and dark, that choice is saved there too.</p>
     <h2>Deleting your data</h2>
     <p>Open Account and choose Delete my account. Your details and tests are removed from the site straight away. Neon may keep them in its recovery history for a short time after that.</p>
     <p id="contact" hidden>Questions? Write to <a></a>.</p>

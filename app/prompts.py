@@ -13,6 +13,57 @@ class ReplyError(Exception):
     """The pasted reply can't be used. The message is shown to the user."""
 
 
+# ---- Difficulty levels ----
+
+# low and high are the share of scenario questions in percent. "rule" goes into the prompt; the rest is
+# shown on the site, which gets this list from /api/site.
+LEVELS = {
+    "easy": {
+        "label": "Easy", "low": 5, "high": 5,
+        "about": "Key terms and what things are for.",
+        "sample": "What is BigQuery mainly used for?",
+        "rule": "Check that the student knows the key terms, what each service or feature is for, and the basic facts. "
+                "The right answer should be clear to anyone who finished the course.",
+    },
+    "medium": {
+        "label": "Medium", "low": 10, "high": 15,
+        "about": "One idea at a time, asked directly.",
+        "sample": "Which BigQuery table feature reduces the data scanned when a query filters by date?",
+        "rule": "Check that the student understands each idea and can apply one at a time, like a typical "
+                "question in an associate-level exam.",
+    },
+    "hard": {
+        "label": "Hard", "low": 30, "high": 40,
+        "about": "Similar options to tell apart, or two ideas combined.",
+        "sample": "A query on a date-partitioned table still scans every partition. What is the most likely cause?",
+        "rule": "Make the student tell similar options apart or combine two ideas. Wrong options should be common mistakes.",
+    },
+    "advanced": {
+        "label": "Advanced", "low": 50, "high": 60,
+        "about": "Trade-offs and troubleshooting.",
+        "sample": "A team filters two years of sales by date and store, and query costs keep rising. "
+                  "Which table design cuts the cost without changing the queries?",
+        "rule": "Make the student weigh trade-offs, troubleshoot, or combine several ideas. Wrong options should "
+                "nearly work and fail on one detail.",
+    },
+    "professional": {
+        "label": "Professional", "low": 80, "high": 90,
+        "about": "Real decisions where several needs compete.",
+        "sample": "A retailer streams sales from 900 stores. Analysts need results within a minute, finance needs seven "
+                  "years of history, and the budget is fixed. Which design meets all three needs?",
+        "rule": "Make the student decide like an experienced professional: several needs compete, such as cost, "
+                "security, speed and upkeep, and only one option meets them all.",
+    },
+}
+DEFAULT_LEVEL = "medium"
+
+
+def scenario_count(difficulty: str | None, questions: int) -> int:
+    """The middle of the level's range, rounded to whole questions. app.js uses the same formula."""
+    level = LEVELS[difficulty or DEFAULT_LEVEL]
+    return (questions * (level["low"] + level["high"]) + 100) // 200
+
+
 # ---- What Claude's replies must contain ----
 
 class Question(BaseModel):
@@ -21,6 +72,7 @@ class Question(BaseModel):
     options: list[str]
     correct: list[int]
     explanation: str = Field(max_length=4000)
+    scenario: bool | None = None  # Claude's own label, used only to compare the mix with what was asked
 
 
 class WriteReply(BaseModel):
@@ -48,11 +100,18 @@ WRITE_RULES = f"""You write original mock exam questions for certification stude
 
 First find the official exam guide for this certification with web search, on the provider's own site. Split the questions across its exam domains by their published weightings, and put the guide's address in guide_url. If you can't find it, estimate the domains from the course topics and leave guide_url empty.
 
-Match the style and difficulty of the real exam, but never copy real or leaked exam questions. Test applied understanding, and use short scenarios where the real exam does. Stay on topics the course covers.
+Write the way the provider's own published sample questions read, but never copy real or leaked exam questions. Stay on topics the course covers.
 
 Give 4 options, or 5 for a question with two correct answers, and in that case end the question with "(Choose two.)". Only write such questions if the real exam has them. Every wrong option must be plausible yet clearly wrong for a stated reason, and options should be of similar length. "correct" holds zero-based option positions.
 
 The explanation says why the right answer is right and why the closest wrong one is not. Refer to options by their content, never by letter or number, because they get shuffled. Avoid facts that change often, such as prices and quotas."""
+
+MIX_RULES = """Difficulty: {label}. {rule}
+
+Question mix: exactly {scenarios} of the {total} questions are scenario questions, and the other {direct} are direct questions. Label each one with "scenario": true or false.
+- A direct question asks straight away about a concept, feature, setting, command, comparison or correct step, in one or two short sentences. It tells no story: no company, person, team or project, and no opening such as "You are" or "A company".
+- A scenario question first describes a short, realistic situation with the facts needed to decide, then asks what to do.
+Keep to this mix even if the provider's samples use more scenarios. Before you reply, count the scenario questions and rewrite any question that breaks it."""
 
 CHECK_RULES = """You are a subject expert reviewing draft exam questions. You are not given the answer key.
 
@@ -61,7 +120,7 @@ Answer each question yourself and put the bracketed option numbers you choose in
 JSON_ONLY = "Don't ask me anything first. Reply with one JSON code block and nothing else, in exactly this shape:\n"
 
 WRITE_SHAPE = """{"guide_url": "https://...", "course_topics": ["...", "..."], "questions": [
-  {"domain": "...", "stem": "...", "options": ["...", "...", "...", "..."], "correct": [0], "explanation": "..."}
+  {"domain": "...", "stem": "...", "scenario": false, "options": ["...", "...", "...", "..."], "correct": [0], "explanation": "..."}
 ]}"""
 
 CHECK_SHAPE = """{"checks": [
@@ -75,8 +134,11 @@ def write_prompt(test: dict) -> str:
     else:
         topics = ("I don't have the course outline. Find what the course covers from its page or with web search. "
                   "If you can't, use the official exam guide's topics. List what you used in course_topics.")
+    level, total = LEVELS[test["difficulty"] or DEFAULT_LEVEL], test["question_count"]
+    scenarios = scenario_count(test["difficulty"], total)
+    mix = MIX_RULES.format(label=level["label"], rule=level["rule"], scenarios=scenarios, total=total, direct=total - scenarios)
     return (
-        f"{WRITE_RULES}\n\nCertification: {test['certification']}\nCourse: {test['title']}\n"
+        f"{WRITE_RULES}\n\n{mix}\n\nCertification: {test['certification']}\nCourse: {test['title']}\n"
         + (f"Course page: {test['url']}\n" if test["url"] else "")
         + f"What I know about the exam format: {test['exam_format'] or 'nothing yet'}\n\n{topics}\n\n"
         f"Write exactly {test['question_count']} questions. {JSON_ONLY}{WRITE_SHAPE}"
@@ -135,7 +197,8 @@ def shuffled(q: Question) -> Question:
     })
 
 
-def read_write_reply(reply: str, wanted: int, outline_known: bool) -> tuple[list[Question], str, str, str]:
+def read_write_reply(reply: str, wanted: int, outline_known: bool,
+                     difficulty: str | None) -> tuple[list[Question], str, str, str]:
     """Returns questions, course topics, exam guide address and a note for the user."""
     result = _parse(WriteReply, reply)
     questions = [shuffled(q) for q in result.questions if is_well_formed(q)][:wanted]
@@ -148,6 +211,11 @@ def read_write_reply(reply: str, wanted: int, outline_known: bool) -> tuple[list
         notes.append("Claude didn't find the official exam guide, so the split between exam domains is an estimate.")
     if len(questions) < wanted:
         notes.append(f"Claude wrote {len(questions)} usable questions of the {wanted} you asked for.")
+    # Someone may paste a reply to an older prompt, which didn't ask for this label.
+    if all(q.scenario is not None for q in questions):
+        scenarios, asked = sum(q.scenario for q in questions), scenario_count(difficulty, len(questions))
+        if abs(scenarios - asked) > 1:
+            notes.append(f"This level asks for about {asked} scenario questions, but Claude wrote {scenarios}.")
     topics = "" if outline_known else "\n".join(result.course_topics)[:20_000]
     return questions, topics, guide_url, " ".join(notes)
 

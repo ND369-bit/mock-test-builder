@@ -63,6 +63,11 @@ CREATE TABLE IF NOT EXISTS attempt_answers (
     PRIMARY KEY (attempt_id, question_id)
 );
 CREATE INDEX IF NOT EXISTS answers_question ON attempt_answers (question_id);
+
+-- Columns added after the site went live. Existing rows keep working: courses get a 70% pass mark,
+-- and difficulty stays empty because those tests were written before levels existed.
+ALTER TABLE courses ADD COLUMN IF NOT EXISTS pass_percent int NOT NULL DEFAULT 70 CHECK (pass_percent BETWEEN 1 AND 100);
+ALTER TABLE tests ADD COLUMN IF NOT EXISTS difficulty text;
 """
 
 MAX_TESTS_PER_USER = 50
@@ -109,7 +114,8 @@ class Database:
 
     # ---- Tests ----
 
-    def create_test(self, user_id: int, course: dict, exam_format: str, question_count: int, duration_minutes: int) -> int:
+    def create_test(self, user_id: int, course: dict, exam_format: str, question_count: int, duration_minutes: int,
+                    difficulty: str) -> int:
         with self.pool.connection() as con:
             # Locking the user row makes simultaneous requests count one after the other.
             con.execute("SELECT 1 FROM users WHERE id = %s FOR UPDATE", (user_id,))
@@ -119,17 +125,17 @@ class Database:
             if existing >= MAX_TESTS_PER_USER:
                 raise LimitError(f"You have {MAX_TESTS_PER_USER} tests, which is the limit. Delete one to make room.")
             course_id = con.execute(
-                """INSERT INTO courses (user_id, title, certification, url, outline)
-                   VALUES (%(user_id)s, %(title)s, %(certification)s, %(url)s, %(outline)s)
+                """INSERT INTO courses (user_id, title, certification, url, outline, pass_percent)
+                   VALUES (%(user_id)s, %(title)s, %(certification)s, %(url)s, %(outline)s, %(pass_percent)s)
                    ON CONFLICT (user_id, title, certification)
-                   DO UPDATE SET url = excluded.url, outline = excluded.outline
+                   DO UPDATE SET url = excluded.url, outline = excluded.outline, pass_percent = excluded.pass_percent
                    RETURNING id""",
                 course | {"user_id": user_id},
             ).fetchone()["id"]
             return con.execute(
-                """INSERT INTO tests (course_id, exam_format, question_count, duration_minutes)
-                   VALUES (%s, %s, %s, %s) RETURNING id""",
-                (course_id, exam_format, question_count, duration_minutes),
+                """INSERT INTO tests (course_id, exam_format, question_count, duration_minutes, difficulty)
+                   VALUES (%s, %s, %s, %s, %s) RETURNING id""",
+                (course_id, exam_format, question_count, duration_minutes, difficulty),
             ).fetchone()["id"]
 
     def list_tests(self, user_id: int) -> list[dict]:
@@ -140,7 +146,7 @@ class Database:
                        FROM attempts a JOIN attempt_answers x ON x.attempt_id = a.id
                        GROUP BY a.id
                    )
-                   SELECT t.id, t.status, t.question_count, t.created_at, c.title, c.certification,
+                   SELECT t.id, t.status, t.question_count, t.created_at, t.difficulty, c.title, c.certification, c.pass_percent,
                           (SELECT max(s.correct) FROM scores s WHERE s.test_id = t.id) AS best_correct,
                           EXISTS (SELECT 1 FROM attempts a WHERE a.test_id = t.id AND a.submitted_at IS NULL) AS in_progress
                    FROM tests t JOIN courses c ON c.id = t.course_id
@@ -152,7 +158,7 @@ class Database:
         with self.pool.connection() as con:
             test = con.execute(
                 """SELECT t.id, t.status, t.note, t.exam_format, t.question_count, t.duration_minutes, t.guide_url,
-                          t.created_at, c.title, c.certification, c.url, c.outline
+                          t.created_at, t.difficulty, c.title, c.certification, c.url, c.outline, c.pass_percent
                    FROM tests t JOIN courses c ON c.id = t.course_id
                    WHERE t.id = %s AND c.user_id = %s""",
                 (test_id, user_id),
@@ -165,6 +171,15 @@ class Database:
                     (test_id,),
                 ).fetchall()
             return test
+
+    def set_pass_percent(self, user_id: int, test_id: int, pass_percent: int) -> bool:
+        """The pass mark belongs to the course, so this changes it for every test of the same course."""
+        with self.pool.connection() as con:
+            return con.execute(
+                """UPDATE courses c SET pass_percent = %s FROM tests t
+                   WHERE t.course_id = c.id AND t.id = %s AND c.user_id = %s RETURNING c.id""",
+                (pass_percent, test_id, user_id),
+            ).fetchone() is not None
 
     def delete_test(self, user_id: int, test_id: int) -> bool:
         with self.pool.connection() as con:
@@ -250,7 +265,8 @@ class Database:
         """The attempt with its questions. Answers are included only once it is submitted."""
         with self.pool.connection() as con:
             attempt = con.execute(
-                """SELECT a.id, a.test_id, a.started_at, a.submitted_at, t.duration_minutes, c.title, c.certification
+                """SELECT a.id, a.test_id, a.started_at, a.submitted_at, t.duration_minutes, t.difficulty,
+                          c.title, c.certification, c.pass_percent
                    FROM attempts a JOIN tests t ON t.id = a.test_id JOIN courses c ON c.id = t.course_id
                    WHERE a.id = %s AND c.user_id = %s""",
                 (attempt_id, user_id),

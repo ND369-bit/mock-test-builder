@@ -47,14 +47,18 @@ For your own domain, add it in Render, set `PUBLIC_URL` to `https://your-domain`
 |---|---|
 | `app/main.py` | Sign-in, the web addresses (API) and settings |
 | `app/db.py` | Postgres tables and queries. Every query checks the owner |
-| `app/prompts.py` | The two prompts, and reading pasted replies |
+| `app/prompts.py` | The two prompts, the difficulty levels, and reading pasted replies |
 | `static/app.js` | Pages, including the six guided steps |
 | `static/exam.js` | Taking a test, and results |
+| `static/theme.js` | Light and dark |
 | `tests/` | Tests for privacy between people, sign-in and the full flow |
 | `render.yaml` | How Render runs the site |
 
 ## Good to know
 
+- Difficulty levels are in `LEVELS` in `app/prompts.py`: the name, the share of scenario questions, and the sample shown
+  under the slider. The site reads them from there, so change them in that one place.
+- The pass mark belongs to a course, so changing it changes "Passed" for all of that person's tests for the course.
 - On Render's free plan the site sleeps when nobody uses it, and the next visit takes about a minute to load.
 - Each person can keep 50 tests and take each one 20 times. Change the limits at the top of `app/db.py`.
 - Answers to an unfinished test are saved in the browser, so finish a test on the device where you started it.
