@@ -82,7 +82,7 @@ button.link { padding: 0; border: 0; background: none; color: var(--link); font-
 #theme-button svg { width: 1.3rem; fill: currentColor; }
 
 /* Welcome */
-.hero { margin: -1.5rem calc(50% - 50vw) 0; padding: 2.5rem max(1rem, calc(50vw - 31rem)); background: var(--bg); }
+.hero { margin: -1.5rem calc(50% - 50vw) 0; padding: 2.5rem 1rem; background: var(--bg); }
 .hero h1 { font-size: 2.2rem; line-height: 1.08; }
 .lead { font-size: 1.15rem; color: var(--muted); max-width: 34rem; }
 .hero .actions { margin: 1.5rem 0 1rem; }
@@ -259,7 +259,8 @@ dialog::backdrop { background: rgb(11 19 43 / .65); }
   .trio .field:last-child { grid-column: auto; }
   button.large { width: auto; padding-inline: 2rem; }
   main { padding-top: 2.5rem; }
-  .hero { margin-top: -2.5rem; }
+  /* 100vw includes a computer's scroll bar, so half of it (about 8px) is added back here. */
+  .hero { margin-top: -2.5rem; padding-inline: max(1.5rem, calc(50vw - 30rem)); }
   .level, .outcome { padding: 1.5rem; }
 }
 @media (min-width: 60rem) {
